@@ -1,69 +1,65 @@
 services:
   db:
     image: postgres:15-alpine
-    container_name: oj-postgres
-    restart: always
+    restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgrespassword
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
       POSTGRES_DB: online_judge
-    ports:
-      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "online_judge"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 15
 
   server:
-    build:
-      context: ./server
-    container_name: oj-backend
-    restart: always
-    ports:
-      - "5000:5000"
+    build: ./server
+    restart: unless-stopped
+    command: ["sh", "-c", "npm run migrate && npm start"]
     environment:
-      - NODE_ENV=production
-      - PORT=5000
-      - DB_HOST=db
-      - DB_PORT=5432
-      - DB_NAME=online_judge
-      - DB_USER=postgres
-      - DB_PASSWORD=postgrespassword
-      - JWT_SECRET=super_secret_jwt_key_12345
-      - JWT_REFRESH_SECRET=super_secret_refresh_key_12345
-      - JUDGE_WORKER_URL=http://judge:5001
-      - CLIENT_URL=http://localhost:5173
+      NODE_ENV: production
+      PORT: "5000"
+      DB_HOST: db
+      DB_NAME: online_judge
+      DB_USER: postgres
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
+      JUDGE_SHARED_SECRET: ${JUDGE_SHARED_SECRET:?Set JUDGE_SHARED_SECRET in .env}
+      JUDGE_WORKER_URL: http://judge:5001
+      CLIENT_URL: http://localhost:5173
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
   judge:
-    build:
-      context: ./judge-worker
-    container_name: oj-judge-worker
-    restart: always
-    ports:
-      - "5001:5001"
+    build: ./judge-worker
+    restart: unless-stopped
     environment:
-      - PORT=5001
-      - MAIN_SERVER_URL=http://server:5000
+      PORT: "5001"
+      MAIN_SERVER_URL: http://server:5000
+      JUDGE_SHARED_SECRET: ${JUDGE_SHARED_SECRET:?Set JUDGE_SHARED_SECRET in .env}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
-      - server
+      server:
+        condition: service_healthy
 
   client:
-    build:
-      context: ./client
-    container_name: oj-frontend
-    restart: always
+    build: ./client
+    restart: unless-stopped
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     depends_on:
-      - server
+      server:
+        condition: service_healthy
 
 volumes:
   pgdata:

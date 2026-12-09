@@ -76,4 +76,7 @@ async function runMigrations() {
 console.log('\n🗄️  Running database migrations...\n');
 runMigrations()
   .then(() => process.exit(0))
-  .catch(() => process.exit(1));
+  .catch(error => {
+    console.error(error.message);
+    process.exit(1);
+  });

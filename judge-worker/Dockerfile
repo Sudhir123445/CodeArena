@@ -6,7 +6,7 @@ RUN apk add --no-cache docker-cli
 WORKDIR /usr/src/app
 
 COPY package*.json ./
-RUN npm install --production
+RUN npm ci --omit=dev
 
 COPY . .
 

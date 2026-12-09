@@ -34,11 +34,12 @@ export default function AdminDashboard() {
       <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <h1>Admin Dashboard</h1>
-          <p>Manage problems, test cases, and platform settings.</p>
+          <p>Manage problems and test cases, and schedule contests.</p>
         </div>
-        <Link to="/admin/problems/new" className="btn btn-primary">
-          + Create Problem
-        </Link>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <Link to="/admin/contests/new" className="btn btn-ghost">Create Contest</Link>
+          <Link to="/admin/problems/new" className="btn btn-primary">Create Problem</Link>
+        </div>
       </div>
 
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>

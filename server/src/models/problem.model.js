@@ -51,7 +51,7 @@ const ProblemModel = {
    * Get paginated problems.
    */
   async getAll(options = {}) {
-    const { limit = 50, offset = 0, difficulty, is_published } = options;
+    const { limit = 50, offset = 0, difficulty, is_published, search } = options;
     
     let sql = 'SELECT * FROM problems WHERE 1=1';
     const values = [];
@@ -61,6 +61,11 @@ const ProblemModel = {
       sql += ` AND difficulty = $${values.length}`;
     }
     
+    if (search) {
+      values.push(search);
+      sql += ` AND (STRPOS(LOWER(title), LOWER($${values.length})) > 0 OR STRPOS(LOWER(slug), LOWER($${values.length})) > 0)`;
+    }
+
     if (is_published !== undefined) {
       values.push(is_published);
       sql += ` AND is_published = $${values.length}`;
@@ -77,7 +82,7 @@ const ProblemModel = {
    * Find a problem by ID or Slug.
    */
   async findByIdOrSlug(identifier) {
-    const isId = !isNaN(parseInt(identifier, 10));
+    const isId = /^\d+$/.test(String(identifier)) && Number(identifier) <= 2147483647;
     
     let sql;
     let values = [identifier];

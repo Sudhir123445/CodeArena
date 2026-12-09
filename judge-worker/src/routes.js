@@ -1,49 +1,62 @@
 const { Router } = require('express');
+const { createHash, timingSafeEqual } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const { runSubmission } = require('./runner');
 
 const router = Router();
+const token = process.env.JUDGE_SHARED_SECRET;
+const callbackUrl = new URL('/api/submissions/internal/callback', process.env.MAIN_SERVER_URL || 'http://localhost:5000');
+const digest = value => createHash('sha256').update(value).digest();
+const allowed = new Set(['cpp', 'java', 'python']);
+let active = 0;
+
+async function report(submissionId, result) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const response = await fetch(callbackUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Judge-Secret': token },
+        body: JSON.stringify({ submissionId, ...result }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok) return;
+      if (response.status < 500) throw new Error(`Callback rejected with HTTP ${response.status}`);
+    } catch (error) {
+      if (attempt === 3) throw error;
+    }
+    await delay(500 * 2 ** attempt);
+  }
+  throw new Error('Callback retry limit reached');
+}
 
 router.post('/judge', async (req, res) => {
+  if (!token || !timingSafeEqual(digest(token), digest(req.get('X-Judge-Secret') || ''))) {
+    return res.sendStatus(403);
+  }
+  const { submissionId, language, sourceCode, timeLimitMs, memoryLimitKb, testCases } = req.body || {};
+  if (typeof submissionId !== 'string' || !allowed.has(language) || typeof sourceCode !== 'string' ||
+      !Number.isSafeInteger(timeLimitMs) || timeLimitMs <= 0 ||
+      !Number.isSafeInteger(memoryLimitKb) || memoryLimitKb <= 0 || !Array.isArray(testCases) ||
+      !testCases.length || testCases.some(row => typeof row?.input !== 'string' || typeof row?.output !== 'string')) {
+    return res.status(400).json({ error: 'Invalid submission payload' });
+  }
+  if (active >= 2) return res.status(503).json({ error: 'Judge is busy' });
+
+  active++;
+  res.status(202).json({ message: 'Judging started' });
   try {
-    const { submissionId, language, sourceCode, timeLimitMs, memoryLimitKb, testCases } = req.body;
-    
-    if (!submissionId || !language || !sourceCode || !testCases) {
-      return res.status(400).json({ error: 'Missing required fields' });
-    }
-
-    // Acknowledge receipt
-    res.status(202).json({ message: 'Judging started' });
-
-    // Run asynchronously
-    // In a real system, we'd update the DB via the main backend API or direct DB connection here.
-    // For this microservice, we will simulate the callback by logging for now, or making an HTTP call back to the main API.
-    // The main API will need a webhook endpoint: POST /api/submissions/callback
-    const result = await runSubmission(submissionId, language, sourceCode, timeLimitMs, memoryLimitKb, testCases);
-    
-    // Callback to main backend
-    const axios = require('axios'); // We need to install axios in worker or use fetch
+    let result;
     try {
-      await fetch('http://localhost:5000/api/submissions/internal/callback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          submissionId,
-          verdict: result.verdict,
-          timeMs: result.timeMs,
-          memoryKb: result.memoryKb,
-          results: result.results || [],
-          message: result.message
-        })
-      });
-    } catch (cbErr) {
-      console.error('Failed to send callback to main server', cbErr.message);
+      result = await runSubmission(req.body);
+    } catch (error) {
+      console.error('Unable to run submission:', error.message);
+      result = { verdict: 'SE', results: [] };
     }
-
-  } catch (err) {
-    console.error('Judge error:', err);
-    if (!res.headersSent) {
-      res.status(500).json({ error: 'Internal Server Error' });
-    }
+    await report(submissionId, result);
+  } catch (error) {
+    console.error('Unable to report submission:', submissionId, error.message);
+  } finally {
+    active--;
   }
 });
 

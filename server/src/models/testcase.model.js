@@ -7,6 +7,14 @@ const TestCaseModel = {
     return rows;
   },
 
+  async getSamples(problemId) {
+    const { rows } = await query(`
+      SELECT input, expected_output FROM test_cases
+      WHERE problem_id = $1 AND is_sample ORDER BY order_index, id
+    `, [problemId]);
+    return rows;
+  },
+
   async create(data) {
     const { problem_id, input, expected_output, is_sample = false, order_index = 0, score_weight = 1 } = data;
     const sql = `
