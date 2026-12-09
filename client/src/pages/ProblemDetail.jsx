@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
 import { problemsAPI } from '../api/problems';
 import { submissionsAPI } from '../api/submissions';
@@ -238,6 +238,9 @@ function defineArenaTheme(monaco) {
 /* ── Component ───────────────────────────────────── */
 export default function ProblemDetail() {
   const { slug } = useParams();
+  const [searchParams] = useSearchParams();
+  const contestId = Number(searchParams.get('contest'));
+  const submitAction = useRef(null);
   const { user } = useAuth();
   const editorRef = useRef(null);
 
@@ -247,6 +250,7 @@ export default function ProblemDetail() {
   const [language, setLanguage] = useState('cpp');
   const [code, setCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [pendingId, setPendingId] = useState(null);
   const [submitResult, setSubmitResult] = useState(null);
   const [editorReady, setEditorReady] = useState(false);
 
@@ -323,7 +327,7 @@ export default function ProblemDetail() {
 
     // Keybinding: Ctrl+Enter to submit
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      handleSubmit();
+      submitAction.current?.();
     });
 
     editor.focus();
@@ -341,6 +345,7 @@ export default function ProblemDetail() {
 
   /* ── Submit ── */
   const handleSubmit = async () => {
+    if (submitting || pendingId || !problem) return;
     if (!user) {
       setSubmitResult({ type: 'error', message: 'Please login to submit.' });
       return;
@@ -359,11 +364,15 @@ export default function ProblemDetail() {
         problemId: problem.id,
         language,
         sourceCode: currentCode,
+        ...(contestId ? { contestId } : {}),
       });
-      setSubmitResult({
-        type: 'success',
-        message: `Submitted! ID: ${res.data.data?.submissionId || 'pending'}`,
-      });
+      const { submissionId, verdict } = res.data.data;
+      if (verdict === 'SE') {
+        setSubmitResult({ type: 'error', message: 'The judge is unavailable. Try again shortly.' });
+      } else {
+        setPendingId(submissionId);
+        setSubmitResult({ type: 'success', message: 'Judging your submission…' });
+      }
     } catch (err) {
       setSubmitResult({
         type: 'error',
@@ -373,6 +382,45 @@ export default function ProblemDetail() {
       setSubmitting(false);
     }
   };
+
+  useEffect(() => {
+    submitAction.current = handleSubmit;
+  });
+
+  useEffect(() => {
+    if (!pendingId) return;
+    const completed = {
+      AC: 'Accepted', WA: 'Wrong answer', TLE: 'Time limit exceeded', MLE: 'Memory limit exceeded',
+      RTE: 'Runtime error', CE: 'Compilation error', SE: 'Judge system error',
+    };
+    let cancelled = false;
+    let timer;
+    const deadline = Date.now() + 120_000;
+
+    async function poll() {
+      try {
+        const response = await submissionsAPI.getById(pendingId);
+        if (cancelled) return;
+        const { verdict } = response.data.data.submission;
+        if (completed[verdict]) {
+          setSubmitResult({ type: verdict === 'AC' ? 'success' : 'error', message: completed[verdict] });
+          setPendingId(null);
+          return;
+        }
+      } catch {
+        if (cancelled) return;
+      }
+      if (Date.now() >= deadline) {
+        setSubmitResult({ type: 'error', message: 'A verdict is taking longer than expected. Check Submissions for updates.' });
+        setPendingId(null);
+        return;
+      }
+      timer = setTimeout(poll, 1000);
+    }
+
+    timer = setTimeout(poll, 1000);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [pendingId]);
 
   if (loading) return <LoadingSpinner />;
 
@@ -394,6 +442,8 @@ export default function ProblemDetail() {
   if (!problem) return null;
 
   const p = problem;
+  const samples = p.samples ?? ((p.sample_input || p.sample_output)
+    ? [{ input: p.sample_input, expected_output: p.sample_output }] : []);
 
   return (
     <div className="fade-in">
@@ -446,23 +496,15 @@ export default function ProblemDetail() {
             </div>
           )}
 
-          {(p.sample_input || p.sample_output) && (
-            <div className="problem-section">
-              <h3>Example</h3>
-              {p.sample_input && (
-                <>
-                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>Input:</p>
-                  <pre>{p.sample_input}</pre>
-                </>
-              )}
-              {p.sample_output && (
-                <>
-                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '0.75rem 0 0.25rem' }}>Output:</p>
-                  <pre>{p.sample_output}</pre>
-                </>
-              )}
+          {samples.map((sample, index) => (
+            <div className="problem-section" key={index}>
+              <h3>{samples.length > 1 ? `Example ${index + 1}` : 'Example'}</h3>
+              <p>Input</p>
+              <pre>{sample.input}</pre>
+              <p>Output</p>
+              <pre>{sample.expected_output}</pre>
             </div>
-          )}
+          ))}
         </div>
 
         {/* ── Right: Monaco Editor ── */}
@@ -568,7 +610,7 @@ export default function ProblemDetail() {
                 <button
                   className="btn btn-primary btn-lg"
                   onClick={handleSubmit}
-                  disabled={submitting}
+                  disabled={submitting || Boolean(pendingId)}
                   id="submit-btn"
                 >
                   {submitting ? '⏳ Judging...' : '🚀 Submit Solution'}

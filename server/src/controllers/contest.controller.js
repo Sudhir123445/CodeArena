@@ -2,6 +2,15 @@ const ContestModel = require('../models/contest.model');
 const { NotFoundError, BadRequestError } = require('../utils/errors');
 
 const ContestController = {
+  async create(req, res, next) {
+    try {
+      const contest = await ContestModel.create(req.body, req.user.userId);
+      res.status(201).json({ status: 'success', data: { contest } });
+    } catch (error) {
+      next(error);
+    }
+  },
+
   /**
    * GET /api/contests
    */
@@ -25,7 +34,9 @@ const ContestController = {
   async getBySlug(req, res, next) {
     try {
       const contest = await ContestModel.findBySlug(req.params.slug);
-      if (!contest) throw new NotFoundError('Contest not found');
+      if (!contest || (!contest.is_published && req.user?.role !== 'admin')) {
+        throw new NotFoundError('Contest not found');
+      }
 
       const isStarted = new Date(contest.start_time) <= new Date();
       
@@ -60,7 +71,9 @@ const ContestController = {
   async register(req, res, next) {
     try {
       const contest = await ContestModel.findBySlug(req.params.slug);
-      if (!contest) throw new NotFoundError('Contest not found');
+      if (!contest || (!contest.is_published && req.user?.role !== 'admin')) {
+        throw new NotFoundError('Contest not found');
+      }
 
       // Check if contest ended
       if (new Date(contest.end_time) <= new Date()) {
@@ -84,7 +97,9 @@ const ContestController = {
   async getLeaderboard(req, res, next) {
     try {
       const contest = await ContestModel.findBySlug(req.params.slug);
-      if (!contest) throw new NotFoundError('Contest not found');
+      if (!contest || (!contest.is_published && req.user?.role !== 'admin')) {
+        throw new NotFoundError('Contest not found');
+      }
 
       const leaderboard = await ContestModel.getLeaderboard(contest.id);
 

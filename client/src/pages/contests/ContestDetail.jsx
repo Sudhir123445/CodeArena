@@ -17,7 +17,7 @@ export default function ContestDetail() {
 
   useEffect(() => {
     fetchContest();
-  }, [slug]);
+  }, [slug, user?.id]);
 
   const fetchContest = () => {
     contestsAPI.getBySlug(slug)
@@ -49,6 +49,16 @@ export default function ContestDetail() {
     }
   };
 
+  useEffect(() => {
+    if (!contest) return;
+    const startsIn = Date.parse(contest.start_time) - Date.now();
+    const endsIn = Date.parse(contest.end_time) - Date.now();
+    const untilNextChange = startsIn > 0 ? startsIn : endsIn;
+    if (untilNextChange <= 0 || untilNextChange >= 2147483647) return;
+    const timer = setTimeout(fetchContest, untilNextChange + 100);
+    return () => clearTimeout(timer);
+  }, [contest, slug]);
+
   if (loading) return <LoadingSpinner />;
   if (!contest) return null;
 
@@ -56,7 +66,7 @@ export default function ContestDetail() {
   const start = new Date(contest.start_time);
   const end = new Date(contest.end_time);
   const hasStarted = now >= start;
-  const hasEnded = now > end;
+  const hasEnded = now >= end;
 
   return (
     <div className="fade-in">
@@ -113,7 +123,7 @@ export default function ContestDetail() {
                   <tr key={p.id}>
                     <td style={{ fontWeight: 'bold', color: 'var(--primary)' }}>{p.label}</td>
                     <td style={{ fontWeight: 'bold' }}>
-                      <Link to={`/problems/${p.slug}`} style={{ color: 'inherit', textDecoration: 'none' }}>
+                      <Link to={`/problems/${p.slug}${hasEnded ? '' : `?contest=${contest.id}`}`} style={{ color: 'inherit', textDecoration: 'none' }}>
                         {p.title}
                       </Link>
                     </td>

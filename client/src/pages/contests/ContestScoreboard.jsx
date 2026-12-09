@@ -7,12 +7,30 @@ export default function ContestScoreboard() {
   const { slug } = useParams();
   const [board, setBoard] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    contestsAPI.getLeaderboard(slug)
-      .then(res => setBoard(res.data.data.leaderboard))
-      .catch(err => console.error(err))
-      .finally(() => setLoading(false));
+    let active = true;
+    let timer;
+    setLoading(true);
+    setBoard([]);
+    async function refresh() {
+      try {
+        const response = await contestsAPI.getLeaderboard(slug);
+        if (!active) return;
+        setBoard(response.data.data.leaderboard);
+        setError('');
+      } catch {
+        if (active) setError('Could not refresh the standings.');
+      } finally {
+        if (active) {
+          setLoading(false);
+          timer = setTimeout(refresh, 10_000);
+        }
+      }
+    }
+    refresh();
+    return () => { active = false; clearTimeout(timer); };
   }, [slug]);
 
   if (loading) return <LoadingSpinner />;
@@ -29,6 +47,7 @@ export default function ContestScoreboard() {
         </Link>
       </div>
 
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <div className="table-responsive">
           <table className="submissions-table" style={{ width: '100%', textAlign: 'left' }}>

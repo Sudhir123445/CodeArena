@@ -9,6 +9,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 
 import Leaderboard from './pages/Leaderboard';
 
+import AdminContestForm from './pages/admin/AdminContestForm';
 import AdminDashboard from './pages/admin/AdminDashboard';
 import AdminProblemForm from './pages/admin/AdminProblemForm';
 import AdminTestCases from './pages/admin/AdminTestCases';
@@ -31,10 +32,11 @@ export default function AppRouter() {
       <Route path="/contests/:slug/scoreboard" element={<ContestScoreboard />} />
       
       {/* Admin Routes */}
-      <Route path="/admin/problems" element={<ProtectedRoute><AdminDashboard /></ProtectedRoute>} />
-      <Route path="/admin/problems/new" element={<ProtectedRoute><AdminProblemForm /></ProtectedRoute>} />
-      <Route path="/admin/problems/:slug/edit" element={<ProtectedRoute><AdminProblemForm /></ProtectedRoute>} />
-      <Route path="/admin/problems/:slug/testcases" element={<ProtectedRoute><AdminTestCases /></ProtectedRoute>} />
+      <Route path="/admin/contests/new" element={<ProtectedRoute role="admin"><AdminContestForm /></ProtectedRoute>} />
+      <Route path="/admin/problems" element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />
+      <Route path="/admin/problems/new" element={<ProtectedRoute role="admin"><AdminProblemForm /></ProtectedRoute>} />
+      <Route path="/admin/problems/:slug/edit" element={<ProtectedRoute role="admin"><AdminProblemForm /></ProtectedRoute>} />
+      <Route path="/admin/problems/:slug/testcases" element={<ProtectedRoute role="admin"><AdminTestCases /></ProtectedRoute>} />
 
       <Route
         path="/submissions"

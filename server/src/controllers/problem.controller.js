@@ -1,3 +1,4 @@
+const TestCaseModel = require('../models/testcase.model');
 const ProblemModel = require('../models/problem.model');
 const { NotFoundError } = require('../utils/errors');
 
@@ -7,12 +8,13 @@ const ProblemController = {
    */
   async getAll(req, res, next) {
     try {
-      const { difficulty, is_published, limit, offset } = req.query;
+      const { difficulty, is_published, limit, offset, search } = req.query;
       
       const options = {
         limit: limit ? parseInt(limit, 10) : 50,
         offset: offset ? parseInt(offset, 10) : 0,
         difficulty,
+        search: typeof search === 'string' ? search.trim().slice(0, 255) : '',
       };
 
       if (is_published !== undefined) {
@@ -53,7 +55,7 @@ const ProblemController = {
 
       res.status(200).json({
         status: 'success',
-        data: { problem },
+        data: { problem: { ...problem, samples: await TestCaseModel.getSamples(problem.id) } },
       });
     } catch (err) {
       next(err);

@@ -26,6 +26,7 @@ export default function ProblemList() {
   const [usingDemo, setUsingDemo] = useState(false);
 
   useEffect(() => {
+    let active = true;
     setLoading(true);
     const params = {};
     if (filter !== 'all') params.difficulty = filter;
@@ -34,22 +35,18 @@ export default function ProblemList() {
     problemsAPI
       .getAll(params)
       .then((res) => {
-        const apiProblems = res.data.data?.problems || [];
-        if (apiProblems.length > 0) {
-          setProblems(apiProblems);
-          setUsingDemo(false);
-        } else {
-          // Show demo data when backend returns empty
-          setProblems(DEMO_PROBLEMS);
-          setUsingDemo(true);
-        }
+        if (!active) return;
+        setProblems(res.data.data?.problems || []);
+        setUsingDemo(false);
       })
       .catch(() => {
         // Backend is unreachable — show demo data
-        setProblems(DEMO_PROBLEMS);
+        if (!active) return;
+        setProblems(DEMO_PROBLEMS.filter(p => p.title.toLowerCase().includes(search.trim().toLowerCase())));
         setUsingDemo(true);
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [filter, search]);
 
   const filteredProblems = filter === 'all'

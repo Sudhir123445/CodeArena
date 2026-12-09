@@ -126,7 +126,7 @@ const AuthService = {
     const refreshToken = jwt.sign(
       { userId: user.id },
       env.JWT_REFRESH_SECRET,
-      { expiresIn: env.JWT_REFRESH_EXPIRES_IN }
+      { expiresIn: env.JWT_REFRESH_EXPIRES_IN, jwtid: crypto.randomUUID() }
     );
 
     // Store hashed refresh token in DB

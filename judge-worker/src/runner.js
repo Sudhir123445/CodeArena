@@ -1,125 +1,81 @@
-const fs = require('fs');
-const path = require('path');
-const { runDocker, cleanup } = require('./docker');
-const cpp = require('./languages/cpp');
-const java = require('./languages/java');
-const python = require('./languages/python');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { runDocker } = require('./docker');
 
-const languages = { cpp, java, python };
+const languages = new Map([
+  ['cpp', require('./languages/cpp')],
+  ['java', require('./languages/java')],
+  ['python', require('./languages/python')],
+]);
 
-const runSubmission = async (submissionId, language, sourceCode, timeLimitMs, memoryLimitKb, testCases) => {
-  const langConfig = languages[language];
-  if (!langConfig) throw new Error('Unsupported language');
-
-  const workDir = path.join(require('os').tmpdir(), `sub_${submissionId}_${Date.now()}`);
-  fs.mkdirSync(workDir, { recursive: true });
-
-  const sourcePath = path.join(workDir, langConfig.filename);
-  fs.writeFileSync(sourcePath, sourceCode);
-
-  let executable;
+async function runInContainer(config, sandbox, command, { memory, timeout, input, copyBack }) {
+  const name = `codearena-${randomUUID()}`;
+  await runDocker([
+    'create', '-i', '--pull', 'never', '--name', name, '--network', 'none', '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges', '--pids-limit', '64', '--cpus', '1',
+    '--memory', `${memory}k`, '--memory-swap', `${memory}k`,
+    '--user', '65534:65534',
+    '--tmpfs', '/tmp:rw,nosuid,nodev,size=64m',
+    config.image, 'sh', '-c', 'cd /work && exec "$@"', 'codearena', ...command,
+  ]);
   try {
-    // 1. Compile
-    const compileContainer = `compile_${submissionId}_${Date.now()}`;
+    await runDocker(['cp', '-a', `${sandbox}`, `${name}:/work`]);
+    let stdout;
+    const start = performance.now();
     try {
-      executable = await langConfig.compile(workDir, compileContainer);
-    } catch (compileErr) {
-      await cleanup(compileContainer, workDir);
-      return { verdict: 'CE', message: compileErr.stderr || compileErr.error?.message };
+      stdout = await runDocker(['start', '-a', '-i', name], { timeout, input });
+    } catch (error) {
+      if (error.killed && error.signal) return { verdict: copyBack ? 'CE' : 'TLE', timeMs: timeout };
+      if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return { verdict: copyBack ? 'CE' : 'RTE', timeMs: Math.round(performance.now() - start) };
+      const state = JSON.parse(await runDocker(['inspect', '--format', '{{json .State}}', name]));
+      if (state.OOMKilled) return { verdict: copyBack ? 'CE' : 'MLE', timeMs: Math.round(performance.now() - start) };
+      if (state.Error || !state.ExitCode) throw error;
+      return { verdict: copyBack ? 'CE' : 'RTE', timeMs: Math.round(performance.now() - start) };
     }
-
-    // 2. Run test cases
-    let maxTime = 0;
-    let maxMem = 0;
-    const results = [];
-
-    for (let i = 0; i < testCases.length; i++) {
-      const tc = testCases[i];
-      const runContainer = `run_${submissionId}_tc${i}_${Date.now()}`;
-      
-      const inputPath = path.join(workDir, `input_${i}.txt`);
-      fs.writeFileSync(inputPath, tc.input);
-
-      // Security flags
-      // --network none : No internet
-      // --memory : Limit RAM
-      // --cpus : Limit CPU
-      // --read-only : Container FS is read only (except bound volume)
-      const memMb = Math.max(4, Math.ceil(memoryLimitKb / 1024)); // Docker requires min 4MB
-      
-      const runCmdStr = langConfig.runCommand(executable);
-      
-      // We pass the input file to stdin of the container
-      const dockerRunCmd = `run -i --rm --name ${runContainer} --network none --memory ${memMb}m --cpus 1.0 -v "${workDir}:/usr/src/app" -w /usr/src/app ${langConfig.image} sh -c "${runCmdStr}" < "${inputPath}"`;
-
-      let verdict = 'AC';
-      let errorMsg = null;
-      let output = '';
-      const startTime = Date.now();
-      
-      try {
-        // Enforce time limit manually using a Promise race or timeout wrapper in docker.js
-        // Here we just pass a timeout to child_process exec via docker.js, but for simplicity
-        // we'll run it, if it takes longer than timeout we kill it
-        const runPromise = runDocker(dockerRunCmd);
-        
-        // Timeout mechanism
-        let timer;
-        const timeoutPromise = new Promise((_, reject) => {
-          timer = setTimeout(() => {
-             reject(new Error('TLE'));
-             cleanup(runContainer);
-          }, timeLimitMs + 500); // 500ms grace period for docker startup overhead
-        });
-
-        const result = await Promise.race([runPromise, timeoutPromise]);
-        clearTimeout(timer);
-        output = result.stdout;
-        
-      } catch (err) {
-        if (err.message === 'TLE') {
-          verdict = 'TLE';
-        } else if (err.stderr && err.stderr.includes('OutOfMemory')) {
-           verdict = 'MLE';
-        } else {
-           verdict = 'RE';
-           errorMsg = err.stderr || err.error?.message;
-        }
-      }
-
-      const timeTaken = Date.now() - startTime;
-      maxTime = Math.max(maxTime, timeTaken);
-      
-      // Check answer if AC so far
-      if (verdict === 'AC') {
-        const actual = output.trim();
-        const expected = tc.output.trim();
-        if (actual !== expected) {
-          verdict = 'WA';
-        }
-      }
-
-      results.push({
-        testCaseId: tc.id,
-        verdict,
-        timeMs: timeTaken,
-        output: verdict === 'WA' ? output.substring(0, 1000) : null // only send back short output on WA
-      });
-
-      // Break early if failed
-      if (verdict !== 'AC') {
-        await cleanup(runContainer, workDir);
-        return { verdict, timeMs: maxTime, memoryKb: maxMem, results };
-      }
-    }
-
-    await cleanup(null, workDir);
-    return { verdict: 'AC', timeMs: maxTime, memoryKb: maxMem, results };
-
-  } catch (err) {
-    await cleanup(null, workDir);
-    return { verdict: 'SE', message: err.message }; // System Error
+    const timeMs = Math.round(performance.now() - start);
+    if (copyBack) await runDocker(['cp', `${name}:/work/.`, sandbox]);
+    return { verdict: 'AC', stdout, timeMs };
+  } finally {
+    await runDocker(['rm', '-f', name]).catch(error => console.error('Container cleanup failed:', error.message));
   }
-};
+}
+
+async function runSubmission({ language, sourceCode, timeLimitMs, memoryLimitKb, testCases }) {
+  const config = languages.get(language);
+  if (!config || !testCases.length) return { verdict: 'SE', results: [] };
+
+  const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), 'codearena-'));
+  try {
+    // docker cp preserves these modes so the unprivileged compiler can write here.
+    await fs.chmod(sandbox, 0o777);
+    await fs.writeFile(path.join(sandbox, config.filename), sourceCode, { mode: 0o644 });
+
+    if (config.compile) {
+      const compiled = await runInContainer(config, sandbox, config.compile, {
+        memory: 524288, timeout: 30_000, copyBack: true,
+      });
+      if (compiled.verdict !== 'AC') return { verdict: compiled.verdict, results: [] };
+    }
+
+    const results = [];
+    let maxTime = 0;
+    for (const testCase of testCases) {
+      const result = await runInContainer(config, sandbox, config.command, {
+        memory: Math.max(4096, memoryLimitKb), timeout: timeLimitMs + 500, input: testCase.input,
+      });
+      const { timeMs } = result;
+      maxTime = Math.max(maxTime, timeMs);
+      const verdict = result.verdict === 'AC' && result.stdout.trim() !== testCase.output.trim()
+        ? 'WA' : result.verdict;
+      results.push({ verdict, timeMs });
+      if (verdict !== 'AC') return { verdict, timeMs: maxTime, results };
+    }
+    return { verdict: 'AC', timeMs: maxTime, results };
+  } finally {
+    await fs.rm(sandbox, { recursive: true, force: true });
+  }
+}
 
 module.exports = { runSubmission };

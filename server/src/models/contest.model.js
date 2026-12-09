@@ -1,6 +1,39 @@
-const { query } = require('../config/database');
+const { pool, query } = require('../config/database');
+const { BadRequestError } = require('../utils/errors');
 
 const ContestModel = {
+  async create({ title, slug, description, startsAt, endsAt, scoring, problemIds }, authorId) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows: [contest] } = await client.query(`
+        INSERT INTO contests (title, slug, description, start_time, end_time, scoring, is_published, created_by)
+        VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7)
+        ON CONFLICT (slug) DO NOTHING RETURNING *
+      `, [title, slug, description, startsAt, endsAt, scoring, authorId]);
+      if (!contest) throw new BadRequestError('The contest slug is already in use.');
+
+      const assigned = await client.query(`
+        INSERT INTO contest_problems (contest_id, problem_id, label, order_index)
+        SELECT $1, p.id, CHR(64 + chosen.position::integer), chosen.position - 1
+        FROM UNNEST($2::integer[]) WITH ORDINALITY AS chosen(id, position)
+        JOIN problems p ON p.id = chosen.id
+        WHERE p.is_published AND EXISTS (SELECT 1 FROM test_cases t WHERE t.problem_id = p.id)
+      `, [contest.id, problemIds]);
+      if (assigned.rowCount !== problemIds.length) {
+        throw new BadRequestError('Every contest problem must be published and have test cases.');
+      }
+
+      await client.query('COMMIT');
+      return contest;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  },
+
   async getAll(publishedOnly = true) {
     let sql = `SELECT id, title, slug, start_time, end_time, scoring, is_published FROM contests`;
     if (publishedOnly) {
